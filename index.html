@@ -34,6 +34,11 @@ th{font-size:12px;color:var(--mute)}tr.row{cursor:pointer}tr.row:hover,tr.sel{ba
 </style></head><body>
 <header>SBTE Kerala – Student Activity Points</header>
 <div id="bar"><span class="st" id="status"></span><span id="btns"></span></div>
+<div id="pinBar" style="display:none;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 16px;background:var(--card);border-bottom:1px solid var(--line)">
+ <b>🔒 Enter PIN to edit:</b> <input id="pinIn" type="password" autocomplete="off" placeholder="PIN" style="max-width:180px" onkeydown="if(event.key==='Enter')unlock()">
+ <label style="display:flex;align-items:center;gap:5px;margin:0"><input type="checkbox" id="pinRem" style="width:auto"> Remember on this device</label>
+ <button style="margin:0" onclick="unlock()">Unlock</button>
+</div>
 <div id="cfg" style="display:none;padding:14px 16px;background:var(--card);border-bottom:1px solid var(--line)">
  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;max-width:1000px">
   <div><label>GitHub username / owner</label><input id="gOwner"></div>
@@ -43,6 +48,12 @@ th{font-size:12px;color:var(--mute)}tr.row{cursor:pointer}tr.row:hover,tr.sel{ba
   <div><label>Access token</label><input id="gToken" type="password" autocomplete="off"></div>
  </div>
  <button onclick="saveCfg()">Save &amp; connect</button>
+ <div style="margin-top:14px;padding-top:10px;border-top:1px solid var(--line);max-width:900px">
+  <b>PIN for other devices</b>
+  <div class="mute" style="font-size:12px;margin:4px 0 8px">Connect with your token first, then choose a PIN. The token is encrypted with the PIN and stored as <b>auth.json</b> in the repository, so on a phone you only type the PIN. Use a long PIN (8+ digits) or a passphrase – a short PIN can be guessed by anyone who downloads auth.json from a public repository. If it is ever exposed, delete the token on GitHub.</div>
+  <input id="gPin" type="password" autocomplete="off" placeholder="New PIN (min. 6 characters)" style="max-width:260px">
+  <button onclick="setPin()">Set / change PIN</button> <button class="alt" onclick="removePin()">Remove PIN</button>
+ </div>
  <div class="mute" style="font-size:12px;margin-top:8px;max-width:900px">Token: GitHub → Settings → Developer settings → Personal access tokens → <b>Fine-grained tokens</b> → select only this repository → Repository permissions → <b>Contents: Read and write</b>. The token is kept only in this browser (never in the repo).</div>
 </div>
 <main>
@@ -98,7 +109,7 @@ const KEY='actpts-gh';
 function guess(){const h=location.hostname;
   if(h.endsWith('.github.io')) return {owner:h.split('.')[0],repo:location.pathname.split('/')[1]||'',branch:'main',path:'data.json',token:''};
   return {owner:'',repo:'',branch:'main',path:'data.json',token:''}}
-let gh; try{gh=JSON.parse(localStorage.getItem(KEY)||'null')}catch(e){} gh=gh||guess();
+let gh; try{gh=JSON.parse(localStorage.getItem(KEY)||'null')}catch(e){} gh=gh||guess(); if(!gh.token){const st=sessionStorage.getItem('actpts-tok'); if(st) gh.token=st}
 let sha=null, queue=Promise.resolve(), connected=false;
 const url=()=>`https://api.github.com/repos/${gh.owner}/${gh.repo}/contents/${gh.path.split('/').map(encodeURIComponent).join('/')}`;
 const hdr=()=>({...(gh.token?{Authorization:'Bearer '+gh.token}:{}),Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'});
@@ -122,7 +133,7 @@ async function saveCfg(){
   gh={owner:$('gOwner').value.trim(),repo:$('gRepo').value.trim(),branch:$('gBranch').value.trim()||'main',path:$('gPath').value.trim()||'data.json',token:$('gToken').value.trim()};
   localStorage.setItem(KEY,JSON.stringify(gh)); $('cfg').style.display='none'; await load();
 }
-async function load(){
+async function load0(){
   if(!gh.owner||!gh.repo){connected=false;setStatus('config');return}
   setStatus('loading');
   try{
@@ -133,6 +144,59 @@ async function load(){
     else {connected=false;setStatus('error','GitHub error '+r.status+' – check owner, repo and branch names.')}
   }catch(e){connected=false;setStatus('error','Could not reach GitHub: '+e.message)}
   cur=null;$('right').innerHTML='<div class="card mute">Select or add a student on the left.</div>';renderList();
+}
+
+/* ---------- PIN: token encrypted with the PIN, stored as auth.json in the repo ---------- */
+const authUrl=()=>`https://api.github.com/repos/${gh.owner}/${gh.repo}/contents/${(gh.path.replace(/[^/]*$/,'')+'auth.json').split('/').map(encodeURIComponent).join('/')}`;
+const b64=u=>btoa(String.fromCharCode(...u)), unb64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+let authBlob=null, fails=0;
+async function keyFrom(pin,salt,iter){
+  if(!window.crypto||!crypto.subtle) throw new Error('Encryption is not available in this browser/page (needs https).');
+  const km=await crypto.subtle.importKey('raw',new TextEncoder().encode(pin),'PBKDF2',false,['deriveKey']);
+  return crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:iter,hash:'SHA-256'},km,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+}
+async function refreshPin(){
+  authBlob=null;
+  if(!gh.token && gh.owner && gh.repo){
+    try{const r=await fetch(authUrl()+'?ref='+encodeURIComponent(gh.branch)+'&_='+Date.now(),{headers:{Accept:'application/vnd.github+json'},cache:'no-store'});
+      if(r.ok){const j=await r.json();authBlob=JSON.parse(dec(j.content))}}catch(e){}
+  }
+  $('pinBar').style.display=(!gh.token&&authBlob)?'flex':'none';
+}
+async function load(){await load0();await refreshPin()}
+async function unlock(){
+  const pin=$('pinIn').value; if(!pin||!authBlob) return;
+  if(fails) await new Promise(r=>setTimeout(r,Math.min(fails,5)*1000));
+  try{
+    const key=await keyFrom(pin,unb64(authBlob.salt),authBlob.iter);
+    const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:unb64(authBlob.iv)},key,unb64(authBlob.data));
+    gh.token=JSON.parse(new TextDecoder().decode(plain)).token; fails=0; $('pinIn').value='';
+    if($('pinRem').checked) localStorage.setItem(KEY,JSON.stringify(gh)); else sessionStorage.setItem('actpts-tok',gh.token);
+    await load(); toast('Unlocked – you can edit now');
+  }catch(e){fails++;toast(e.message&&e.message.includes('Encryption')?e.message:'Wrong PIN')}
+}
+async function setPin(){
+  const pin=$('gPin').value;
+  if(!gh.token) return toast('Save & connect with your token first');
+  if(pin.length<6) return toast('PIN must be at least 6 characters');
+  try{
+    const salt=crypto.getRandomValues(new Uint8Array(16)), iv=crypto.getRandomValues(new Uint8Array(12)), iter=600000;
+    const key=await keyFrom(pin,salt,iter);
+    const ct=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},key,new TextEncoder().encode(JSON.stringify({token:gh.token}))));
+    const blob={v:1,iter,salt:b64(salt),iv:b64(iv),data:b64(ct)};
+    let s=null; const g=await fetch(authUrl()+'?ref='+encodeURIComponent(gh.branch)+'&_='+Date.now(),{headers:hdr(),cache:'no-store'}); if(g.ok) s=(await g.json()).sha;
+    const body={message:'Update auth.json',content:enc(JSON.stringify(blob)),branch:gh.branch}; if(s) body.sha=s;
+    const r=await fetch(authUrl(),{method:'PUT',headers:{...hdr(),'Content-Type':'application/json'},body:JSON.stringify(body)});
+    if(!r.ok) throw new Error('GitHub error '+r.status);
+    $('gPin').value=''; toast('PIN set. On other devices open this page and type the PIN.');
+  }catch(e){toast(e.message)}
+}
+async function removePin(){
+  if(!gh.token) return toast('Connect with your token first');
+  try{const g=await fetch(authUrl()+'?ref='+encodeURIComponent(gh.branch)+'&_='+Date.now(),{headers:hdr(),cache:'no-store'});
+    if(!g.ok) return toast('No PIN is set');
+    const r=await fetch(authUrl(),{method:'DELETE',headers:{...hdr(),'Content-Type':'application/json'},body:JSON.stringify({message:'Remove auth.json',sha:(await g.json()).sha,branch:gh.branch})});
+    toast(r.ok?'PIN removed':'Could not remove (GitHub '+r.status+')')}catch(e){toast(e.message)}
 }
 function save(){
   try{localStorage.setItem('actpts-cache',JSON.stringify(data))}catch(e){}
