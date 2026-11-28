@@ -1,5 +1,11 @@
 {
   "version": 1,
-  "students": [],
+  "students": [
+    {
+      "admission_no": "1",
+      "name": "Anil Kumar",
+      "admission_type": "Regular"
+    }
+  ],
   "entries": []
 }
