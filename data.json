@@ -1,15 +1,5 @@
 {
   "version": 1,
-  "students": [
-    {
-      "admission_no": "1",
-      "name": "SANJAY JOSEPH",
-      "admission_type": "Regular",
-      "roll_no": "1",
-      "programme": "Civil Engineering",
-      "revision": "2026",
-      "internship": false
-    }
-  ],
+  "students": [],
   "entries": []
 }
