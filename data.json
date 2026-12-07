@@ -18,6 +18,15 @@
       "programme": "Civil Engineering",
       "revision": "2021",
       "internship": false
+    },
+    {
+      "admission_no": "2",
+      "name": "A",
+      "admission_type": "Regular",
+      "roll_no": "1",
+      "programme": "Civil Engineering",
+      "revision": "2026",
+      "internship": false
     }
   ],
   "entries": [
