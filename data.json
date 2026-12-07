@@ -9,6 +9,15 @@
       "programme": "Civil Engineering",
       "revision": "2026",
       "internship": false
+    },
+    {
+      "admission_no": "1",
+      "name": "Sreedev",
+      "admission_type": "Regular",
+      "roll_no": "1",
+      "programme": "Civil Engineering",
+      "revision": "2021",
+      "internship": false
     }
   ],
   "entries": []
